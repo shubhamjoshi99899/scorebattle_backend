@@ -1,0 +1,6 @@
+export enum MatchStatus {
+  SCHEDULED = 'SCHEDULED',
+  LIVE = 'LIVE',
+  INNINGS_BREAK = 'INNINGS_BREAK',
+  COMPLETED = 'COMPLETED',
+}
