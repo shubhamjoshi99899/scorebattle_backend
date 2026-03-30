@@ -1,0 +1,256 @@
+{
+  "info": {
+    "_postman_id": "b2fbf01d-f5f2-4df4-8b18-8617a5b9b001",
+    "name": "IPL Live Frontend APIs",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Frontend-facing APIs for the IPL Live backend. This collection excludes internal provider/admin endpoints and is intended for frontend integration."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000"
+    },
+    {
+      "key": "matchId",
+      "value": "replace-with-match-id"
+    },
+    {
+      "key": "status",
+      "value": "LIVE"
+    },
+    {
+      "key": "year",
+      "value": "2026"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Service Status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": []
+            },
+            "description": "Basic backend health/status endpoint."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Matches",
+      "item": [
+        {
+          "name": "Get All Matches",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches"
+              ]
+            },
+            "description": "Returns all persisted IPL matches."
+          }
+        },
+        {
+          "name": "Get Matches By Status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches?status={{status}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "{{status}}"
+                }
+              ]
+            },
+            "description": "Returns IPL matches filtered by status such as LIVE, UPCOMING, or COMPLETED."
+          }
+        },
+        {
+          "name": "Get Match By ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}"
+              ]
+            },
+            "description": "Returns one persisted IPL match by match id."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Live Score",
+      "item": [
+        {
+          "name": "Get Live Score",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/score",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}",
+                "score"
+              ]
+            },
+            "description": "Returns the latest live score for a match."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Scorecard",
+      "item": [
+        {
+          "name": "Get Scorecard",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/scorecard",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}",
+                "scorecard"
+              ]
+            },
+            "description": "Returns the stored scorecard for a match."
+          }
+        }
+      ]
+    },
+    {
+      "name": "IPL Data",
+      "item": [
+        {
+          "name": "Get IPL Points Table By Year",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ipl/{{year}}/points-table",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ipl",
+                "{{year}}",
+                "points-table"
+              ]
+            },
+            "description": "Returns the scraper-backed IPL points table for the selected season year with `teamMeta` including logo details."
+          }
+        },
+        {
+          "name": "Get IPL Playoffs By Year",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ipl/{{year}}/playoffs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ipl",
+                "{{year}}",
+                "playoffs"
+              ]
+            },
+            "description": "Returns IPL playoff matches for the selected season year with team logo metadata."
+          }
+        },
+        {
+          "name": "Get IPL Squads By Year",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ipl/{{year}}/squads",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ipl",
+                "{{year}}",
+                "squads"
+              ]
+            },
+            "description": "Returns IPL team squads for the selected season year with `teamMeta` for logo binding."
+          }
+        },
+        {
+          "name": "Get IPL Teams",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ipl/teams",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ipl",
+                "teams"
+              ]
+            },
+            "description": "Returns the master IPL teams collection including `logoUrl`. Frontend can use this as the canonical team metadata source."
+          }
+        },
+        {
+          "name": "Get Legacy Points Table",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/points-table",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "points-table"
+              ]
+            },
+            "description": "Legacy points-table endpoint retained for older frontend integrations."
+          }
+        }
+      ]
+    }
+  ]
+}

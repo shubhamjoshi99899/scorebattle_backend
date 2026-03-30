@@ -1,0 +1,364 @@
+{
+  "info": {
+    "_postman_id": "6ed4f776-fac8-4464-a994-7fe53d9d7ef2",
+    "name": "IPL Live Backend API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Read-only REST APIs for the IPL live score NestJS backend. The provider match endpoints are scoped to the configured IPL series and seed schedule data from CricAPI /series_info into MongoDB."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000"
+    },
+    {
+      "key": "matchId",
+      "value": "replace-with-seeded-ipl-match-id"
+    },
+    {
+      "key": "status",
+      "value": "LIVE"
+    },
+    {
+      "key": "seriesId",
+      "value": "87c62aac-bc3c-4738-ab93-19da0690488f"
+    },
+    {
+      "key": "playerId",
+      "value": "player-id"
+    },
+    {
+      "key": "search",
+      "value": "Indian Premier League"
+    }
+  ],
+  "item": [
+    {
+      "name": "Provider APIs",
+      "item": [
+        {
+          "name": "Current Matches",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/provider/current-matches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "provider",
+                "current-matches"
+              ]
+            },
+            "description": "Fetches CricAPI current matches and returns only matches whose ids already exist in the seeded IPL series schedule."
+          }
+        },
+        {
+          "name": "eCricScore",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/provider/ecricscore",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "provider",
+                "ecricscore"
+              ]
+            },
+            "description": "Fetches CricAPI cricScore data and filters the response down to seeded matches from the configured IPL series."
+          }
+        },
+        {
+          "name": "Series List",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/provider/series",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "provider",
+                "series"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Series Search",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/provider/series?search={{search}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "provider",
+                "series"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "{{search}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Matches List",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/provider/matches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "provider",
+                "matches"
+              ]
+            },
+            "description": "Returns the persisted IPL schedule from MongoDB. The first request seeds the configured series from CricAPI /series_info if needed."
+          }
+        },
+        {
+          "name": "Players List",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/provider/players",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "provider",
+                "players"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Players Search",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/provider/players?search={{search}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "provider",
+                "players"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "{{search}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Series Info",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/provider/series/{{seriesId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "provider",
+                "series",
+                "{{seriesId}}"
+              ]
+            },
+            "description": "Returns series info only for the configured IPL series id."
+          }
+        },
+        {
+          "name": "Match Info",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/provider/matches/{{matchId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "provider",
+                "matches",
+                "{{matchId}}"
+              ]
+            },
+            "description": "Returns CricAPI match info only when the match id belongs to the seeded IPL series schedule."
+          }
+        },
+        {
+          "name": "Player Info",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/provider/players/{{playerId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "provider",
+                "players",
+                "{{playerId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Matches",
+      "item": [
+        {
+          "name": "Get Matches",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches"
+              ]
+            },
+            "description": "Returns all persisted matches for the configured IPL series, sorted by status priority."
+          }
+        },
+        {
+          "name": "Get Matches By Status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches?status={{status}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "{{status}}"
+                }
+              ]
+            },
+            "description": "Filters persisted IPL series matches by status, for example LIVE, UPCOMING, or COMPLETED."
+          }
+        },
+        {
+          "name": "Get Match By ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}"
+              ]
+            },
+            "description": "Returns a single persisted match document from the configured IPL series."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Live Score",
+      "item": [
+        {
+          "name": "Get Live Score",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/score",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}",
+                "score"
+              ]
+            },
+            "description": "Reads live score from Redis first, then falls back to MongoDB."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Scorecard",
+      "item": [
+        {
+          "name": "Get Scorecard",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/scorecard",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}",
+                "scorecard"
+              ]
+            },
+            "description": "Returns the scorecard for a match or an empty array when none exists."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Points Table",
+      "item": [
+        {
+          "name": "Get Points Table",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/points-table",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "points-table"
+              ]
+            },
+            "description": "Returns the current points table."
+          }
+        }
+      ]
+    }
+  ]
+}
