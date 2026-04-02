@@ -47,9 +47,36 @@ export class IngestionController {
     return new ApiResponse(await this.primaryApiProvider.fetchMatchInfo(id, query));
   }
 
+  @Get('matches/:id/score')
+  async getMatchScoreById(@Param('id') id: string): Promise<ApiResponse<unknown>> {
+    return new ApiResponse(await this.primaryApiProvider.fetchScoreByMatchId(id));
+  }
+
   @Get('match-history')
   async getMatchHistory(): Promise<ApiResponse<unknown>> {
     return new ApiResponse(await this.primaryApiProvider.fetchMatchHistory());
+  }
+
+  @Get('match-tracking')
+  async getMatchTracking(): Promise<ApiResponse<unknown>> {
+    return new ApiResponse(await this.primaryApiProvider.fetchDailyMatchTracking());
+  }
+
+  @Post('admin/match-tracking/prepare-today')
+  async prepareTodayMatchTracking(): Promise<ApiResponse<{ message: string }>> {
+    await this.primaryApiProvider.prepareTodayMatchTracking();
+    return new ApiResponse({ message: 'Today match tracking prepared' });
+  }
+
+  @Post('admin/match-tracking/refresh')
+  async refreshTodayMatchTracking(): Promise<ApiResponse<{ message: string }>> {
+    await this.primaryApiProvider.refreshTodayTrackedMatchStates();
+    return new ApiResponse({ message: 'Today match tracking refreshed' });
+  }
+
+  @Post('admin/match-tracking/retry/:id')
+  async retryTrackedMatch(@Param('id') id: string): Promise<ApiResponse<unknown>> {
+    return new ApiResponse(await this.primaryApiProvider.retryTrackedMatch(id));
   }
 
   @Get('match-history/:id')

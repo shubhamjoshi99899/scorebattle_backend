@@ -18,8 +18,12 @@ import { IplSquad, IplSquadDocument } from '../../database/schemas/ipl-squad.sch
 import { IplTeam, IplTeamDocument } from '../../database/schemas/ipl-team.schema';
 import {
   PlayoffResponseRow,
+  TeamMasterFilteredResponseRow,
+  TeamMasterInclude,
+  TeamMasterQuery,
   PointsTableResponseRow,
   SquadResponseRow,
+  TeamMasterResponseRow,
   TeamSummary,
 } from './interfaces/ipl-team-response.interface';
 
@@ -41,6 +45,9 @@ type CachedTeamLink = {
   name: string;
   slug: string;
   url: string;
+  logoUrl?: string;
+  shortName?: string;
+  titleYears?: number[];
 };
 
 type TeamRecord = {
@@ -49,6 +56,7 @@ type TeamRecord = {
   logoUrl: string;
   sourceUrl: string;
   shortName?: string;
+  titleYears?: number[];
 };
 
 @Injectable()
@@ -175,6 +183,154 @@ export class IplScraperService implements OnModuleInit {
     return teams;
   }
 
+  async getTeamMasterData(year: number, query: TeamMasterQuery = {}): Promise<TeamMasterFilteredResponseRow[]> {
+    const includes = this.parseTeamMasterIncludes(query.include);
+    const cacheKey = `ipl:scraper:teams-master:${year}:${this.buildTeamMasterCacheKey(query, includes)}`;
+    const cached = await this.getCachedResponse<TeamMasterFilteredResponseRow[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const [teams, pointsTable, squads, playoffs] = await Promise.all([
+      this.getTeams(),
+      includes.has('pointsTable') ? this.getPointsTable(year) : Promise.resolve([]),
+      includes.has('squad') || includes.has('counts') ? this.getSquads(year) : Promise.resolve([]),
+      includes.has('playoffs') ? this.getPlayoffs(year) : Promise.resolve([]),
+    ]);
+
+    const pointsMap = new Map(pointsTable.map((row) => [this.normalizeTeamName(row.team), row]));
+    const squadMap = new Map<string, SquadResponseRow[]>();
+    for (const player of this.filterSquadRows(squads, query)) {
+      const key = this.normalizeTeamName(player.team);
+      const entries = squadMap.get(key) ?? [];
+      entries.push(player);
+      squadMap.set(key, entries);
+    }
+
+    const playoffMap = new Map<string, PlayoffResponseRow[]>();
+    for (const playoff of playoffs) {
+      for (const teamName of [playoff.team1, playoff.team2]) {
+        const key = this.normalizeTeamName(teamName);
+        const entries = playoffMap.get(key) ?? [];
+        entries.push(playoff);
+        playoffMap.set(key, entries);
+      }
+    }
+
+    const response = teams
+      .filter((team) => this.matchesTeamMasterQuery(team, query))
+      .map((team) => {
+        const key = this.normalizeTeamName(team.name);
+        const squad = (squadMap.get(key) ?? []).sort((left, right) => left.playerName.localeCompare(right.playerName));
+        const playoffMatches = playoffMap.get(key) ?? [];
+        const limitedSquad = this.applySquadLimit(squad, query.squadLimit);
+
+        const row: TeamMasterFilteredResponseRow = {
+          seasonYear: year,
+        };
+
+        if (includes.has('team')) {
+          row.team = {
+            name: team.name,
+            slug: team.slug,
+            logoUrl: team.logoUrl,
+            shortName: team.shortName,
+            sourceUrl: team.sourceUrl,
+            titleYears: team.titleYears ?? [],
+            titleCount: team.titleYears?.length ?? 0,
+            ownerDetails: team.ownerDetails,
+            lastUpdated: team.lastUpdated,
+          };
+        }
+
+        if (includes.has('pointsTable')) {
+          row.pointsTable = pointsMap.get(key) ?? null;
+        }
+
+        if (includes.has('squad')) {
+          row.squad = limitedSquad;
+        }
+
+        if (includes.has('playoffs')) {
+          row.playoffMatches = playoffMatches;
+        }
+
+        if (includes.has('counts')) {
+          row.squadCount = squad.length;
+          row.indianPlayersCount = squad.filter((player) => player.nationality === 'Indian').length;
+          row.overseasPlayersCount = squad.filter((player) => player.nationality === 'Overseas').length;
+        }
+
+        return row;
+      })
+      .sort((left, right) =>
+        (left.team?.name ?? '').localeCompare(right.team?.name ?? ''),
+      );
+
+    await this.cacheResponse(cacheKey, response);
+    return response;
+  }
+
+  private parseTeamMasterIncludes(input?: string): Set<TeamMasterInclude> {
+    if (!input?.trim()) {
+      return new Set(['team', 'pointsTable', 'squad', 'playoffs', 'counts']);
+    }
+
+    const includes = input
+      .split(',')
+      .map((value) => value.trim())
+      .filter((value): value is TeamMasterInclude =>
+        ['team', 'pointsTable', 'squad', 'playoffs', 'counts'].includes(value),
+      );
+
+    return new Set(includes.length ? includes : ['team', 'pointsTable', 'squad', 'playoffs', 'counts']);
+  }
+
+  private buildTeamMasterCacheKey(query: TeamMasterQuery, includes: Set<TeamMasterInclude>): string {
+    return [
+      Array.from(includes).sort().join(','),
+      query.teamSlug?.trim().toLowerCase() ?? '',
+      query.teamName?.trim().toLowerCase() ?? '',
+      query.role?.trim().toLowerCase() ?? '',
+      query.nationality?.trim().toLowerCase() ?? '',
+      query.squadLimit ? String(query.squadLimit) : '',
+    ].join(':');
+  }
+
+  private matchesTeamMasterQuery(team: IplTeam, query: TeamMasterQuery): boolean {
+    if (query.teamSlug && team.slug !== query.teamSlug.trim()) {
+      return false;
+    }
+
+    if (query.teamName && this.normalizeTeamName(team.name) !== this.normalizeTeamName(query.teamName)) {
+      return false;
+    }
+
+    return true;
+  }
+
+  private filterSquadRows(rows: SquadResponseRow[], query: TeamMasterQuery): SquadResponseRow[] {
+    return rows.filter((row) => {
+      if (query.role && row.role.toLowerCase() !== query.role.trim().toLowerCase()) {
+        return false;
+      }
+
+      if (query.nationality && row.nationality.toLowerCase() !== query.nationality.trim().toLowerCase()) {
+        return false;
+      }
+
+      return true;
+    });
+  }
+
+  private applySquadLimit(rows: SquadResponseRow[], squadLimit?: number): SquadResponseRow[] {
+    if (!squadLimit || squadLimit < 1) {
+      return rows;
+    }
+
+    return rows.slice(0, squadLimit);
+  }
+
   async scrapeSeason(year: number, options: ScrapeSeasonOptions = {}): Promise<void> {
     const force = options.force ?? false;
     const currentSeasonYear = this.getCurrentSeasonYear();
@@ -234,7 +390,20 @@ export class IplScraperService implements OnModuleInit {
   async syncTeams(): Promise<void> {
     const teamLinks = await this.getTeamLinks();
     const teams = await Promise.all(
-      teamLinks.map(async (team) => this.scrapeTeamRecord(team)),
+      teamLinks.map(async (team) => {
+        if (team.logoUrl) {
+          return {
+            name: team.name,
+            slug: team.slug,
+            logoUrl: team.logoUrl,
+            sourceUrl: team.url,
+            shortName: team.shortName,
+            titleYears: team.titleYears ?? [],
+          };
+        }
+
+        return this.scrapeTeamRecord(team);
+      }),
     );
 
     const rows = teams.filter((team): team is TeamRecord => Boolean(team));
@@ -250,7 +419,7 @@ export class IplScraperService implements OnModuleInit {
           {
             $set: {
               ...team,
-              titleYears: [],
+              titleYears: team.titleYears ?? [],
               lastUpdated,
             },
           },
@@ -449,7 +618,15 @@ export class IplScraperService implements OnModuleInit {
   private async getTeamLinks(): Promise<CachedTeamLink[]> {
     const cacheKey = 'ipl:scraper:team-links';
     const cached = await this.getCachedResponse<CachedTeamLink[]>(cacheKey);
-    if (cached?.length) {
+    if (
+      cached?.length &&
+      cached.every(
+        (team) =>
+          Boolean(team.url) &&
+          typeof team.logoUrl === 'string' &&
+          Array.isArray(team.titleYears),
+      )
+    ) {
       return cached;
     }
 
@@ -457,10 +634,10 @@ export class IplScraperService implements OnModuleInit {
     const $ = cheerio.load(html);
     const links = new Map<string, CachedTeamLink>();
 
-    $('a[href*="/teams/"]').each((_, element) => {
-      const href = $(element).attr('href');
-      const text = $(element).text().trim();
-      if (!href || !text) {
+    $('.vn-teamsInnerWrp li a[href*="/teams/"]').each((_, element) => {
+      const href = $(element).attr('href')?.trim();
+      const name = $(element).find('.ap-team-contn h3').first().text().replace(/\s+/g, ' ').trim();
+      if (!href || !name) {
         return;
       }
 
@@ -470,12 +647,48 @@ export class IplScraperService implements OnModuleInit {
         return;
       }
 
+      const logoUrl = this.toAbsoluteUrl(
+        $(element).find('.vn-team-logo img').first().attr('src')?.trim() ??
+          $(element).find('.vn-team-logo-onhover img').first().attr('src')?.trim(),
+      );
+      const shortName =
+        $(element).find('.vn-team-logo-onhover span').first().text().replace(/\s+/g, ' ').trim() ||
+        this.extractShortName(name);
+      const titleYears = this.parseTitleYears(
+        $(element).find('.team-on-hover .trophy-text-align').first().text(),
+      );
+
       links.set(match[1], {
-        name: text.replace(/\s+/g, ' ').trim(),
+        name,
         slug: match[1],
         url: `${this.siteBaseUrl}/teams/${match[1]}`,
+        logoUrl: logoUrl ?? undefined,
+        shortName: shortName || undefined,
+        titleYears,
       });
     });
+
+    if (!links.size) {
+      $('a[href*="/teams/"]').each((_, element) => {
+        const href = $(element).attr('href');
+        const text = $(element).text().trim();
+        if (!href || !text) {
+          return;
+        }
+
+        const normalizedHref = href.startsWith('http') ? href : `${this.siteBaseUrl}${href}`;
+        const match = normalizedHref.match(/\/teams\/([^/]+)$/);
+        if (!match) {
+          return;
+        }
+
+        links.set(match[1], {
+          name: text.replace(/\s+/g, ' ').trim(),
+          slug: match[1],
+          url: `${this.siteBaseUrl}/teams/${match[1]}`,
+        });
+      });
+    }
 
     const teamLinks = Array.from(links.values()).sort((left, right) => left.name.localeCompare(right.name));
     await this.cacheResponse(cacheKey, teamLinks);
@@ -510,6 +723,7 @@ export class IplScraperService implements OnModuleInit {
       logoUrl,
       sourceUrl: team.url,
       shortName,
+      titleYears: team.titleYears ?? [],
     };
   }
 
@@ -797,6 +1011,7 @@ export class IplScraperService implements OnModuleInit {
       this.redisService.set(`ipl:scraper:points-table:${year}`, JSON.stringify(null), 1),
       this.redisService.set(`ipl:scraper:playoffs:${year}`, JSON.stringify(null), 1),
       this.redisService.set(`ipl:scraper:squads:${year}`, JSON.stringify(null), 1),
+      this.redisService.set(`ipl:scraper:teams-master:${year}`, JSON.stringify(null), 1),
     ]);
   }
 
@@ -817,6 +1032,15 @@ export class IplScraperService implements OnModuleInit {
       return;
     }
 
+    const officialTeamTitles = new Map<string, number[]>();
+    const officialTeamLinks = await this.getTeamLinks().catch(() => []);
+    for (const team of officialTeamLinks) {
+      officialTeamTitles.set(
+        this.normalizeTeamName(team.name),
+        Array.isArray(team.titleYears) ? team.titleYears : [],
+      );
+    }
+
     const titleYearsByWinner = new Map<string, number[]>();
     for (const season of seasons) {
       if (!season.winner) {
@@ -835,15 +1059,24 @@ export class IplScraperService implements OnModuleInit {
           { slug: team.slug },
           {
             $set: {
-              titleYears: (titleYearsByWinner.get(this.normalizeTeamName(team.name)) ?? []).sort(
-                (left, right) => left - right,
-              ),
+              titleYears: (
+                officialTeamTitles.get(this.normalizeTeamName(team.name)) ??
+                titleYearsByWinner.get(this.normalizeTeamName(team.name)) ??
+                []
+              ).sort((left, right) => left - right),
               lastUpdated,
             },
           },
         ),
       ),
     );
+  }
+
+  private parseTitleYears(value: string): number[] {
+    return value
+      .split('|')
+      .map((year) => Number.parseInt(year.trim(), 10))
+      .filter((year) => Number.isFinite(year));
   }
 
   private async fetchPlayoffHtmlWithRetry(year: number): Promise<string> {

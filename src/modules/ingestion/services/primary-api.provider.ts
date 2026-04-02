@@ -7,6 +7,11 @@ import {
   CurrentMatchDetail,
   CurrentMatchDetailDocument,
 } from '../../../database/schemas/current-match-detail.schema';
+import {
+  DailyMatchTracking,
+  DailyMatchTrackingDocument,
+} from '../../../database/schemas/daily-match-tracking.schema';
+import { LiveScore, LiveScoreDocument } from '../../../database/schemas/live-score.schema';
 import { Match, MatchDocument } from '../../../database/schemas/match.schema';
 import { MatchHistory, MatchHistoryDocument } from '../../../database/schemas/match-history.schema';
 import type {
@@ -30,6 +35,10 @@ export class PrimaryApiProvider {
     private readonly matchModel: Model<MatchDocument>,
     @InjectModel(CurrentMatchDetail.name)
     private readonly currentMatchDetailModel: Model<CurrentMatchDetailDocument>,
+    @InjectModel(DailyMatchTracking.name)
+    private readonly dailyMatchTrackingModel: Model<DailyMatchTrackingDocument>,
+    @InjectModel(LiveScore.name)
+    private readonly liveScoreModel: Model<LiveScoreDocument>,
     @InjectModel(MatchHistory.name)
     private readonly matchHistoryModel: Model<MatchHistoryDocument>,
   ) {
@@ -103,6 +112,83 @@ export class PrimaryApiProvider {
 
     const response = await this.fetchRemoteMatchInfo(id, query);
     return this.persistMatchInfoResponse(response.data);
+  }
+
+  async fetchScoreByMatchId(id: string): Promise<unknown> {
+    const match = await this.ensureSeriesMatch(id);
+
+    const storedLiveScore = await this.liveScoreModel.findOne({ matchId: id }).lean().exec();
+    if (storedLiveScore) {
+      return {
+        matchId: id,
+        source: 'live_scores',
+        status: storedLiveScore.status,
+        summary: storedLiveScore.summary,
+        innings: storedLiveScore.innings,
+        updatedAt: new Date(storedLiveScore.updatedAt).toISOString(),
+        isStale: Date.now() - new Date(storedLiveScore.updatedAt).getTime() > 90 * 1000,
+        matchEnded: false,
+      };
+    }
+
+    const currentEntry = await this.currentMatchDetailModel.findOne({ matchId: id }).lean().exec();
+    if (currentEntry) {
+      return this.buildScorePayloadFromStored(
+        id,
+        'current_match_details',
+        currentEntry.responsePayload,
+        currentEntry.cachedAt,
+        currentEntry.matchEnded,
+      );
+    }
+
+    const historyEntry = await this.matchHistoryModel.findOne({ matchId: id }).lean().exec();
+    if (historyEntry) {
+      return this.buildScorePayloadFromStored(
+        id,
+        'match_history',
+        historyEntry.responsePayload,
+        historyEntry.publishedAt,
+        true,
+      );
+    }
+
+    if (match.status?.toUpperCase() === MatchStatus.COMPLETED) {
+      throw new NotFoundException(`Score for completed match ${id} not found in history`);
+    }
+
+    const remote = await this.getLiveScore(id);
+    const updatedAt = new Date();
+    await this.liveScoreModel
+      .updateOne(
+        { matchId: id },
+        {
+          $set: {
+            matchId: id,
+            innings: remote.innings,
+            summary: remote.summary,
+            status: remote.status,
+            lastEvent: {
+              type: 'LIVE_UPDATE',
+              player: remote.innings[0]?.battingTeam ?? 'Unknown',
+            },
+            updatedAt,
+          },
+        },
+        { upsert: true },
+      )
+      .exec();
+
+    return {
+      matchId: id,
+      source: 'remote_live_score',
+      status: remote.status,
+      summary: remote.summary,
+      innings: remote.innings,
+      updatedAt: updatedAt.toISOString(),
+      isStale: false,
+      matchEnded: remote.status?.toUpperCase() === MatchStatus.COMPLETED,
+    };
   }
 
   async fetchPlayerInfo(id: string, query: Record<string, string | undefined> = {}): Promise<unknown> {
@@ -319,6 +405,182 @@ export class PrimaryApiProvider {
     await this.fetchAndPersistSeriesInfo();
   }
 
+  async prepareTodayMatchTracking(referenceDate = new Date()): Promise<DailyMatchTracking[]> {
+    await this.ensureIplSeriesScheduleSeeded();
+
+    const todayKey = this.toIstDateKey(referenceDate);
+    const dayStart = this.fromIstDateKey(todayKey);
+    const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+    const matches = await this.matchModel
+      .find({
+        seriesId: this.defaultIplSeriesId,
+        startTime: { $gte: dayStart, $lt: dayEnd },
+      })
+      .sort({ startTime: 1 })
+      .lean()
+      .exec();
+
+    if (!matches.length) {
+      return [];
+    }
+
+    await this.dailyMatchTrackingModel.bulkWrite(
+      matches.map((match) => ({
+        updateOne: {
+          filter: { matchId: match.matchId },
+          update: {
+            $set: {
+              date: todayKey,
+              seriesId: match.seriesId,
+              matchId: match.matchId,
+              startTime: match.startTime,
+              state: this.toTrackingState(match.status, match.matchEnded),
+              lastKnownStatus: match.status,
+              pollingEnabled: !match.matchEnded,
+              updatedAt: new Date(),
+            },
+          },
+          upsert: true,
+        },
+      })),
+      { ordered: false },
+    );
+
+    return this.fetchDailyMatchTracking(referenceDate);
+  }
+
+  async refreshTodayTrackedMatchStates(referenceDate = new Date()): Promise<DailyMatchTracking[]> {
+    await this.prepareTodayMatchTracking(referenceDate);
+
+    const todayKey = this.toIstDateKey(referenceDate);
+    const trackedMatches = await this.dailyMatchTrackingModel
+      .find({
+        date: todayKey,
+        seriesId: this.defaultIplSeriesId,
+        pollingEnabled: true,
+        state: { $ne: MatchStatus.COMPLETED },
+      })
+      .sort({ startTime: 1 })
+      .lean()
+      .exec();
+
+    for (const trackedMatch of trackedMatches) {
+      try {
+        const response = await this.fetchRemoteMatchInfo(trackedMatch.matchId);
+        const persisted = await this.persistMatchInfoResponse(response.data);
+        const payload = this.extractPayloadData(persisted ?? response.data) ?? {};
+        const matchEnded = this.readBoolean(payload.matchEnded) ?? false;
+        const status = this.mapMatchStatus(payload);
+
+        await this.dailyMatchTrackingModel.updateOne(
+          { matchId: trackedMatch.matchId },
+          {
+            $set: {
+              state: this.toTrackingState(status, matchEnded),
+              lastKnownStatus: status,
+              lastMatchInfoFetchedAt: new Date(),
+              lastMatchInfoError: null,
+              lastMatchInfoErrorAt: null,
+              pollingEnabled: !matchEnded,
+              updatedAt: new Date(),
+            },
+            $setOnInsert: {
+              consecutiveMatchInfoFailures: 0,
+            },
+            $inc: {
+              consecutiveMatchInfoFailures: trackedMatch.consecutiveMatchInfoFailures ? -trackedMatch.consecutiveMatchInfoFailures : 0,
+            },
+          },
+        );
+      } catch (error) {
+        const message = this.getErrorMessage(error);
+        this.logger.warn(`Tracked match state refresh failed for ${trackedMatch.matchId}: ${message}`);
+        await this.dailyMatchTrackingModel.updateOne(
+          { matchId: trackedMatch.matchId },
+          {
+            $set: {
+              lastMatchInfoError: message,
+              lastMatchInfoErrorAt: new Date(),
+              updatedAt: new Date(),
+            },
+            $inc: {
+              consecutiveMatchInfoFailures: 1,
+            },
+          },
+        );
+      }
+    }
+
+    return this.fetchDailyMatchTracking(referenceDate);
+  }
+
+  async getTrackedLiveMatches(referenceDate = new Date()): Promise<DailyMatchTracking[]> {
+    return this.dailyMatchTrackingModel
+      .find({
+        date: this.toIstDateKey(referenceDate),
+        seriesId: this.defaultIplSeriesId,
+        pollingEnabled: true,
+        state: MatchStatus.LIVE,
+      })
+      .sort({ startTime: 1 })
+      .lean()
+      .exec();
+  }
+
+  async markTrackedLiveScoreFetch(matchId: string, changed: boolean): Promise<void> {
+    const updatedAt = new Date();
+    await this.dailyMatchTrackingModel.updateOne(
+      { matchId },
+      {
+        $set: {
+          lastLiveScoreFetchedAt: updatedAt,
+          lastLiveScoreError: null,
+          lastLiveScoreErrorAt: null,
+          updatedAt,
+          ...(changed ? { lastLiveScoreChangedAt: updatedAt } : {}),
+        },
+        $setOnInsert: {
+          consecutiveLiveScoreFailures: 0,
+        },
+      },
+    );
+    await this.dailyMatchTrackingModel.updateOne(
+      { matchId },
+      {
+        $set: {
+          consecutiveLiveScoreFailures: 0,
+        },
+      },
+    );
+  }
+
+  async markTrackedLiveScoreFailure(matchId: string, message: string): Promise<void> {
+    await this.dailyMatchTrackingModel.updateOne(
+      { matchId },
+      {
+        $set: {
+          lastLiveScoreError: message,
+          lastLiveScoreErrorAt: new Date(),
+          updatedAt: new Date(),
+        },
+        $inc: {
+          consecutiveLiveScoreFailures: 1,
+        },
+      },
+    );
+  }
+
+  async fetchDailyMatchTracking(referenceDate = new Date()): Promise<DailyMatchTracking[]> {
+    return this.dailyMatchTrackingModel
+      .find({
+        date: this.toIstDateKey(referenceDate),
+        seriesId: this.defaultIplSeriesId,
+      })
+      .sort({ startTime: 1 })
+      .lean()
+      .exec();
+  }
+
   async fetchMatchHistory(matchId?: string): Promise<unknown> {
     if (matchId) {
       const historyEntry = await this.matchHistoryModel.findOne({ matchId }).lean().exec();
@@ -392,6 +654,29 @@ export class PrimaryApiProvider {
       innings,
       summary: summary || 'Live score unavailable',
       status,
+    };
+  }
+
+  private buildScorePayloadFromStored(
+    matchId: string,
+    source: 'current_match_details' | 'match_history',
+    payload: Record<string, unknown>,
+    updatedAt: Date,
+    matchEnded: boolean,
+  ): Record<string, unknown> {
+    const innings = (this.readArray(payload.score) ?? [])
+      .map((entry) => this.mapInningsEntry(entry))
+      .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+
+    return {
+      matchId,
+      source,
+      status: this.readString(payload.status) ?? (matchEnded ? MatchStatus.COMPLETED : MatchStatus.LIVE),
+      summary: this.readString(payload.status) ?? 'Score unavailable',
+      innings,
+      updatedAt: new Date(updatedAt).toISOString(),
+      isStale: !matchEnded && Date.now() - new Date(updatedAt).getTime() > 90 * 1000,
+      matchEnded,
     };
   }
 
@@ -819,6 +1104,68 @@ export class PrimaryApiProvider {
         },
       },
     );
+    await this.dailyMatchTrackingModel.updateOne(
+      { matchId },
+      {
+        $set: {
+          state: MatchStatus.COMPLETED,
+          lastKnownStatus: MatchStatus.COMPLETED,
+          lastMatchInfoError: null,
+          lastLiveScoreError: null,
+          pollingEnabled: false,
+          updatedAt: publishedAt,
+        },
+      },
+    );
+  }
+
+  async retryTrackedMatch(matchId: string): Promise<DailyMatchTracking | null> {
+    await this.ensureSeriesMatch(matchId);
+    await this.prepareTodayMatchTracking();
+
+    try {
+      const response = await this.fetchRemoteMatchInfo(matchId);
+      const persisted = await this.persistMatchInfoResponse(response.data);
+      const payload = this.extractPayloadData(persisted ?? response.data) ?? {};
+      const matchEnded = this.readBoolean(payload.matchEnded) ?? false;
+      const status = this.mapMatchStatus(payload);
+
+      await this.dailyMatchTrackingModel.updateOne(
+        { matchId },
+        {
+          $set: {
+            state: this.toTrackingState(status, matchEnded),
+            lastKnownStatus: status,
+            lastMatchInfoFetchedAt: new Date(),
+            lastMatchInfoError: null,
+            lastMatchInfoErrorAt: null,
+            consecutiveMatchInfoFailures: 0,
+            pollingEnabled: !matchEnded,
+            updatedAt: new Date(),
+          },
+        },
+        { upsert: true },
+      );
+    } catch (error) {
+      const message = this.getErrorMessage(error);
+      await this.dailyMatchTrackingModel.updateOne(
+        { matchId },
+        {
+          $set: {
+            lastMatchInfoError: message,
+            lastMatchInfoErrorAt: new Date(),
+            updatedAt: new Date(),
+          },
+          $inc: {
+            consecutiveMatchInfoFailures: 1,
+          },
+        },
+        { upsert: true },
+      );
+      throw error;
+    }
+
+    return this.dailyMatchTrackingModel.findOne({ matchId }).lean().exec();
   }
 
   private async ensureSeriesAccess(seriesId: string): Promise<void> {
@@ -964,6 +1311,18 @@ export class PrimaryApiProvider {
     return MatchStatus.LIVE;
   }
 
+  private toTrackingState(status: string, matchEnded = false): string {
+    if (matchEnded || status?.toUpperCase() === MatchStatus.COMPLETED) {
+      return MatchStatus.COMPLETED;
+    }
+
+    if (status?.toUpperCase() === MatchStatus.LIVE || status?.toUpperCase() === MatchStatus.INNINGS_BREAK) {
+      return MatchStatus.LIVE;
+    }
+
+    return MatchStatus.SCHEDULED;
+  }
+
   private extractSeriesNameFromText(value: string | null): string | null {
     if (!value) {
       return null;
@@ -977,6 +1336,19 @@ export class PrimaryApiProvider {
   private extractTeamsFromInnings(innings: NormalizedLiveScoreData['innings']): string[] {
     const teams = Array.from(new Set(innings.map((entry) => entry.battingTeam).filter(Boolean)));
     return teams.slice(0, 2);
+  }
+
+  private toIstDateKey(value: Date): string {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(value);
+  }
+
+  private fromIstDateKey(dateKey: string): Date {
+    return new Date(`${dateKey}T00:00:00+05:30`);
   }
 
   private toTeamId(teamName: string): string {

@@ -38,3 +38,42 @@ export type SquadResponseRow = {
   lastUpdated?: Date;
   teamMeta: TeamSummary | null;
 };
+
+export type TeamMasterResponseRow = {
+  seasonYear: number;
+  team: TeamSummary & {
+    sourceUrl?: string;
+    titleYears?: number[];
+    titleCount: number;
+    ownerDetails?: string;
+    lastUpdated?: Date;
+  };
+  pointsTable: PointsTableResponseRow | null;
+  squad: SquadResponseRow[];
+  playoffMatches: PlayoffResponseRow[];
+  squadCount: number;
+  indianPlayersCount: number;
+  overseasPlayersCount: number;
+};
+
+export type TeamMasterInclude = 'team' | 'pointsTable' | 'squad' | 'playoffs' | 'counts';
+
+export type TeamMasterQuery = {
+  teamSlug?: string;
+  teamName?: string;
+  include?: string;
+  role?: string;
+  nationality?: string;
+  squadLimit?: number;
+};
+
+export type TeamMasterFilteredResponseRow = {
+  seasonYear: number;
+  team?: TeamMasterResponseRow['team'];
+  pointsTable?: PointsTableResponseRow | null;
+  squad?: SquadResponseRow[];
+  playoffMatches?: PlayoffResponseRow[];
+  squadCount?: number;
+  indianPlayersCount?: number;
+  overseasPlayersCount?: number;
+};

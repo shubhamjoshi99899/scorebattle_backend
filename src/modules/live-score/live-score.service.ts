@@ -41,18 +41,63 @@ export class LiveScoreService {
     return liveScore;
   }
 
-  async processIncomingScore(payload: NormalizedLiveMatchPayload): Promise<void> {
+  async processIncomingScore(payload: NormalizedLiveMatchPayload): Promise<boolean> {
     const cacheKey = `${REDIS_KEYS.LIVE_SCORE}:${payload.match.matchId}`;
     const previousValue = await this.redisService.get(cacheKey);
-    const nextValue = JSON.stringify(payload.liveScore);
+    const nextLiveScore = {
+      ...payload.liveScore,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextValue = JSON.stringify(nextLiveScore);
+    const previousComparable = this.parseComparableScore(previousValue);
+    const nextComparable = this.toComparableScore(nextLiveScore);
 
-    if (previousValue === nextValue) {
+    await this.liveScoreModel
+      .updateOne(
+        { matchId: payload.match.matchId },
+        {
+          $set: {
+            ...nextLiveScore,
+            updatedAt: new Date(nextLiveScore.updatedAt),
+          },
+        },
+        { upsert: true },
+      )
+      .exec();
+    await this.redisService.set(cacheKey, nextValue, this.ttlInSeconds);
+
+    if (previousComparable === nextComparable) {
       this.logger.debug(`No score change for ${payload.match.matchId}`);
-      return;
+      return false;
     }
 
-    await this.redisService.set(cacheKey, nextValue, this.ttlInSeconds);
-    this.eventBusService.emit(EVENTS.SCORE_UPDATED, payload);
+    this.eventBusService.emit(EVENTS.SCORE_UPDATED, {
+      ...payload,
+      liveScore: nextLiveScore,
+    });
     this.logger.log(`Score changed for ${payload.match.matchId}; event emitted`);
+    return true;
+  }
+
+  private parseComparableScore(value: string | null): string | null {
+    if (!value) {
+      return null;
+    }
+
+    try {
+      return this.toComparableScore(JSON.parse(value) as LiveScore);
+    } catch {
+      this.logger.warn('Invalid cached comparable live score payload');
+      return null;
+    }
+  }
+
+  private toComparableScore(score: Pick<LiveScore, 'innings' | 'summary' | 'status' | 'lastEvent'>): string {
+    return JSON.stringify({
+      innings: score.innings,
+      summary: score.summary,
+      status: score.status,
+      lastEvent: score.lastEvent,
+    });
   }
 }

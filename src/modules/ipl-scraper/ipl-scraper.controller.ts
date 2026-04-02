@@ -1,5 +1,6 @@
-import { Controller, Get, Param, ParseIntPipe, Post } from '@nestjs/common';
+import { Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { ApiResponse } from '../../common/utils/api-response';
+import type { TeamMasterQuery } from './interfaces/ipl-team-response.interface';
 import { IplScraperService } from './ipl-scraper.service';
 
 @Controller('ipl')
@@ -19,6 +20,14 @@ export class IplScraperController {
   @Get(':year/squads')
   async getSquads(@Param('year', ParseIntPipe) year: number): Promise<ApiResponse<unknown>> {
     return new ApiResponse(await this.iplScraperService.getSquads(year));
+  }
+
+  @Get(':year/teams/master')
+  async getTeamMasterData(
+    @Param('year', ParseIntPipe) year: number,
+    @Query() query: TeamMasterQuery,
+  ): Promise<ApiResponse<unknown>> {
+    return new ApiResponse(await this.iplScraperService.getTeamMasterData(year, query));
   }
 
   @Get('teams')

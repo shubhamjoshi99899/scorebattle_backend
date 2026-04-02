@@ -4,6 +4,11 @@ import {
   CurrentMatchDetail,
   CurrentMatchDetailSchema,
 } from '../../database/schemas/current-match-detail.schema';
+import {
+  DailyMatchTracking,
+  DailyMatchTrackingSchema,
+} from '../../database/schemas/daily-match-tracking.schema';
+import { LiveScore, LiveScoreSchema } from '../../database/schemas/live-score.schema';
 import { Match, MatchSchema } from '../../database/schemas/match.schema';
 import { MatchHistory, MatchHistorySchema } from '../../database/schemas/match-history.schema';
 import { LiveScoreModule } from '../live-score/live-score.module';
@@ -19,6 +24,8 @@ import { PrimaryApiProvider } from './services/primary-api.provider';
     MongooseModule.forFeature([
       { name: Match.name, schema: MatchSchema },
       { name: CurrentMatchDetail.name, schema: CurrentMatchDetailSchema },
+      { name: DailyMatchTracking.name, schema: DailyMatchTrackingSchema },
+      { name: LiveScore.name, schema: LiveScoreSchema },
       { name: MatchHistory.name, schema: MatchHistorySchema },
     ]),
   ],
